@@ -1,0 +1,41 @@
+schema_version = 1
+course_id = "7b9e6c14-3f2a-4c8d-9b5e-1a4d7c2e8f01"
+name = "Китайский МФТИ A1"
+version = "2.0.0"
+deck_root = "Китайский МФТИ A1"
+source = "cards.tsv"
+directions = ["writing", "translation"]
+package_name = "chinese-ru"
+
+[layout]
+group_subdecks = true
+group_packages = true
+
+[layout.package_names]
+"Слова::Урок 1" = "chinese-ru-lesson-01"
+"Слова::Урок 2" = "chinese-ru-lesson-02"
+"Слова::Урок 3" = "chinese-ru-lesson-03"
+"Слова::Урок 4" = "chinese-ru-lesson-04"
+"Слова::Урок 5" = "chinese-ru-lesson-05"
+"Слова::Урок 6" = "chinese-ru-lesson-06"
+"Ключи::Урок 1" = "chinese-ru-radicals-lesson-01"
+"Ключи::Урок 2" = "chinese-ru-radicals-lesson-02"
+"Ключи::Урок 3" = "chinese-ru-radicals-lesson-03"
+"Ключи::Урок 4" = "chinese-ru-radicals-lesson-04"
+"Ключи::Урок 5" = "chinese-ru-radicals-lesson-05"
+"Ключи::Урок 6" = "chinese-ru-radicals-lesson-06"
+
+[validation]
+error_codes = [
+  "ambiguous-prompt",
+  "ambiguous-hanzi",
+  "duplicate-accepted",
+  "context-reveals-hanzi",
+]
+require_audio = true
+
+[font]
+path = "assets/fonts/kaiti.woff2"
+
+[audio]
+manifest = "private/audio/manifest.json"
