@@ -26,7 +26,7 @@ def textbook_radicals(pdf_path: Path, units_per_em: int):
     """Извлечь контуры двух отсутствующих в KaiTi ключей из Adobe Ming в PDF."""
     def qpdf(*args):
         try:
-            return subprocess.check_output(["qpdf", *args, str(pdf_path)])
+            return subprocess.check_output(["qpdf", *args, "--", str(pdf_path)])
         except FileNotFoundError as exc:
             raise RuntimeError("Не найдена утилита qpdf. Установите qpdf и повторите попытку.") from exc
         except subprocess.CalledProcessError as exc:
@@ -53,7 +53,12 @@ def textbook_radicals(pdf_path: Path, units_per_em: int):
         cff.decompile(io.BytesIO(stream(descriptor["/FontFile3"])), TTFont())
         top = cff[cff.fontNames[0]]
         cmap = stream(value["/ToUnicode"]).decode("latin1")
-        matches = re.findall(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", cmap)
+        bfchar_blocks = re.findall(r"beginbfchar(.*?)endbfchar", cmap, flags=re.DOTALL)
+        matches = [
+            pair
+            for block in bfchar_blocks
+            for pair in re.findall(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", block)
+        ]
         result = {}
         for cid, encoded in matches:
             char = bytes.fromhex(encoded).decode("utf-16-be", errors="ignore")
@@ -81,25 +86,31 @@ def prepare_font(source: Path, textbook: Path, output: Path) -> None:
     with TTFont(source, recalcTimestamp=False) as font:
         if font["name"].getDebugName(1) != "KaiTi":
             raise ValueError("Ожидается исходный KaiTi (simkai.ttf)")
-        missing = chars - set(map(chr, font.getBestCmap()))
+        best_cmap = font.getBestCmap()
+        if not best_cmap:
+            raise ValueError("В исходном шрифте отсутствует таблица Unicode cmap")
+        missing = chars - set(map(chr, best_cmap))
         if missing - set(SUPPLEMENT_CHARACTERS):
             raise ValueError("В KaiTi отсутствуют символы: " + "".join(sorted(missing)))
         supplements, notice = textbook_radicals(textbook, font["head"].unitsPerEm)
         for codepoint, glyph in supplements.items():
             name = f"uni{codepoint:04X}"
-            if codepoint in font.getBestCmap():
+            if codepoint in best_cmap:
                 continue
             font.setGlyphOrder([*font.getGlyphOrder(), name])
             font["glyf"][name] = glyph
             glyph.recalcBounds(font["glyf"])
             font["hmtx"][name] = (font["head"].unitsPerEm, glyph.xMin)
             if "vmtx" in font:
-                font["vmtx"][name] = font["vmtx"].metrics[font.getBestCmap()[ord("月")]]
+                ref_glyph = best_cmap.get(ord("月"))
+                if ref_glyph and ref_glyph in font["vmtx"].metrics:
+                    font["vmtx"][name] = font["vmtx"].metrics[ref_glyph]
             for cmap in font["cmap"].tables:
                 if cmap.isUnicode():
                     cmap.cmap[codepoint] = name
         # Исходные имена, copyright и fsType KaiTi сохраняются.
-        copyright_text = font["name"].getDebugName(0) + "\n" + notice
+        base_copyright = font["name"].getDebugName(0) or ""
+        copyright_text = f"{base_copyright}\n{notice}".strip()
         description = "KaiTi 5.01; U+2E8D and U+2EBC: Adobe Ming Std Light from the textbook PDF."
         for name_id, text in ((0, copyright_text), (10, description)):
             font["name"].setName(text, name_id, 3, 1, 0x409)

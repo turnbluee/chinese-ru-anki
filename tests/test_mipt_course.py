@@ -257,6 +257,10 @@ def test_anki_import_upgrade_and_progress_migration(tmp_path: Path):
         col2.close()
         col2.reopen()
 
+        # Старые перенесённые карточки приостановлены (queue == -1), чтобы избежать дублей.
+        for old_cid in old_cids:
+            assert col2.get_card(old_cid).queue == -1
+
         new_cids = col2.find_cards(
             f'"note:{NEW_NOTETYPE_NAME}" ("UID:ni-001" OR "UID:zher-004" OR "UID:rad-l01-ge")'
         )

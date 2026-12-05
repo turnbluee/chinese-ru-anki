@@ -10,8 +10,11 @@
 from __future__ import annotations
 
 import html
+import re
 import time
 from dataclasses import dataclass
+
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 OLD_NOTETYPE_NAME = "Chinese RU Handwriting"
 NEW_NOTETYPE_NAME = "Китайский МФТИ A1 [7b9e6c14]"
@@ -57,7 +60,7 @@ def _collect_cards_by_key(col, mid: int, label: str) -> dict[tuple[str, int], di
         parts = row[16].split("\x1f")
         if uid_idx >= len(parts):
             continue
-        uid = html.unescape(parts[uid_idx]).strip()
+        uid = html.unescape(_HTML_TAG_RE.sub("", parts[uid_idx])).strip()
         key = (uid, int(row[2]))
         if key in mapping:
             duplicates.append(key)
@@ -210,9 +213,10 @@ def migrate_progress(
     old_cards = _collect_cards_by_key(col, old_mid, old_notetype)
     now = int(time.time())
 
-    # Атомарный перенос в одной транзакции SQLite: сохраняем новые did и ord,
-    # переносим состояние расписания (включая FSRS в data) и переназначаем revlog.cid.
-    col.db.execute("BEGIN")
+    # Атомарный перенос через SAVEPOINT (безопасно даже внутри уже открытой транзакции):
+    # сохраняем новые did и ord, переносим состояние расписания (включая FSRS в data),
+    # переназначаем revlog.cid и приостанавливаем старые карточки, чтобы избежать дублей.
+    col.db.execute("SAVEPOINT hanzi_migrate")
     try:
         for item in mappings:
             old_card = old_cards[(item.uid, item.ordinal)]
@@ -239,9 +243,15 @@ def migrate_progress(
                     item.new_cid,
                     item.old_cid,
                 )
-        col.db.execute("COMMIT")
+            col.db.execute(
+                "UPDATE cards SET mod = ?, usn = -1, queue = -1 WHERE id = ?",
+                now,
+                item.old_cid,
+            )
+        col.db.execute("RELEASE SAVEPOINT hanzi_migrate")
     except Exception:
-        col.db.execute("ROLLBACK")
+        col.db.execute("ROLLBACK TO SAVEPOINT hanzi_migrate")
+        col.db.execute("RELEASE SAVEPOINT hanzi_migrate")
         raise
 
     if hasattr(col, "mod_schema"):
