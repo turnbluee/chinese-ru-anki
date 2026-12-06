@@ -1,6 +1,6 @@
 # Шрифт KaiTi для карточек
 
-`kaiti.woff2` — компактная версия KaiTi Regular 5.01 (Simkai.ttf). Она содержит символы из обоих TSV и ASCII, встраивается в Anki под CSS-именем «Anki KaiTi» и работает офлайн.
+`kaiti.woff2` — компактная версия KaiTi Regular 5.01 (Simkai.ttf). Она содержит символы из `cards.tsv` и ASCII, встраивается в Anki под CSS-именем «Anki KaiTi» и работает офлайн.
 
 Шрифт KaiTi: © Beijing ZhongYi Electronics Co., 1995–2005, All rights reserved. Исходные имена, сведения об авторских правах и значение `OS/2.fsType = 8` сохранены в метаданных. Это не LXGW WenKai; лицензия SIL OFL к этому файлу не применяется.
 
@@ -21,7 +21,7 @@ Adobe Ming: Copyright 1996–2009 Adobe Systems Incorporated. All Rights Reserve
 Обычная сборка читает готовый WOFF2 из репозитория. Для его обновления нужны исходный KaiTi `simkai.ttf`, PDF первого урока и утилита `qpdf`:
 
 ```bash
-python scripts/prepare_handwriting_font.py /путь/simkai.ttf --textbook '../../materials/Учебник-20260921/1 урок.pdf'
+python scripts/prepare_handwriting_font.py /путь/simkai.ttf --textbook '/путь/к/1 урок.pdf'
 ```
 
 Все пакеты используют одинаковый шрифт для всех слов и ключей проекта. Медиафайл получает хеш содержимого в имени, чтобы обновление переносилось через AnkiWeb. При появлении нового символа вне компактного шрифта сборка выдаёт ошибку вместо незаметной подстановки.
