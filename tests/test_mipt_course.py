@@ -1,4 +1,4 @@
-"""Тесты курса «Китайский МФТИ A1» (данные, шрифт, сборка, импорт в Anki и перенос прогресса)."""
+"""Тесты курса «Китайский МФТИ A1» (данные, шрифт, сборка и импорт в Anki)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
-import genanki
 import pytest
 from fontTools.ttLib import TTFont
 from hanzi_anki.cli import _ensure_engine_path
@@ -22,11 +21,11 @@ from build_course import build_course, check_course_path
 from build_deck import UNIVERSAL_FIELDS
 from course import (
     course_model_id,
+    course_model_name,
     effective_writing_target,
     load_course,
     load_course_config,
 )
-from migrate_progress import NEW_NOTETYPE_NAME, OLD_NOTETYPE_NAME, migrate_progress
 
 ROOT = Path(__file__).resolve().parents[1]
 DECKS_DIR = ROOT / "decks"
@@ -145,7 +144,7 @@ def test_rebuilt_13_packages_match_published_decks_and_pass_strict_check(tmp_pat
         assert new_cards == pub_cards, f"Отличается маршрутизация карточек в {pkg.name}"
 
 
-def test_anki_import_upgrade_and_progress_migration(tmp_path: Path):
+def test_anki_import_and_package_overlap(tmp_path: Path):
     anki = pytest.importorskip("anki")
     from anki import import_export_pb2 as anki_pb
     from anki.collection import (
@@ -168,7 +167,7 @@ def test_anki_import_upgrade_and_progress_migration(tmp_path: Path):
             )
         )
 
-    # 1. Проверяем свежий импорт и перекрытие пакетов.
+    # Проверяем свежий импорт и перекрытие пакетов без дублей.
     col = Collection(str(tmp_path / "col1.anki2"))
     try:
         import_pkg(col, DECKS_DIR / "chinese-ru-lesson-01.apkg")
@@ -180,164 +179,9 @@ def test_anki_import_upgrade_and_progress_migration(tmp_path: Path):
         config = load_course_config(ROOT)
         notetype = col.models.get(course_model_id(config))
         assert notetype is not None
-        assert notetype["name"] == NEW_NOTETYPE_NAME
+        assert notetype["name"] == course_model_name(config)
         assert [f["name"] for f in notetype["flds"]] == list(UNIVERSAL_FIELDS)
         report = col.media.check()
         assert not report.missing and not report.unused
     finally:
         col.close()
-
-    # 2. Проверяем перенос прогресса с v1.x ("Chinese RU Handwriting") на v2.0.0.
-    col2 = Collection(str(tmp_path / "col2.anki2"))
-    try:
-        legacy_pkg = tmp_path / "legacy-v1.apkg"
-        legacy_model = genanki.Model(
-            1729041801,
-            OLD_NOTETYPE_NAME,
-            fields=[{"name": name} for name in ("UID", "Hanzi", "Pinyin", "Russian", "RussianAccepted", "Notes")],
-            templates=[
-                {"name": "Russian → Chinese", "qfmt": "{{Russian}}", "afmt": "{{Hanzi}}"},
-                {"name": "Chinese → Russian", "qfmt": "{{Hanzi}}", "afmt": "{{Russian}}"},
-            ],
-        )
-        legacy_deck = genanki.Deck(1729041802, "Китайский МФТИ A1 — Письмо::Слова::Урок 1")
-        for uid, hanzi, pinyin, russian in (
-            ("ni-001", "你", "ni3", "ты"),
-            ("zher-004", "这儿", "zhe4er0", "здесь"),
-            ("rad-l01-ge", "个", "ge4", "счётное слово"),
-        ):
-            legacy_deck.add_note(
-                genanki.Note(
-                    model=legacy_model,
-                    fields=[uid, hanzi, pinyin, russian, russian, "Урок 1"],
-                    guid=genanki.guid_for("chinese-ru", uid),
-                )
-            )
-        genanki.Package([legacy_deck]).write_to_file(str(legacy_pkg))
-        import_pkg(col2, legacy_pkg)
-        assert col2.note_count() == 3
-
-        old_cids = sorted(col2.find_cards('"UID:ni-001" OR "UID:zher-004" OR "UID:rad-l01-ge"'))
-        assert len(old_cids) == 6
-        expected = {}
-        for idx, cid in enumerate(old_cids):
-            card = col2.get_card(cid)
-            uid = card.note()["UID"]
-            fsrs = f'{{"s":{12.0 + idx},"d":5.0,"dr":0.9}}'
-            card.type = card.queue = 2
-            card.reps = 6 + idx
-            card.lapses = 1
-            card.ivl = 15 + idx
-            card.factor = 2500
-            card.due = 400 + idx
-            card.flags = 1
-            col2.update_card(card)
-            col2.db.execute("update cards set data = ? where id = ?", fsrs, cid)
-            col2.db.execute(
-                "insert into revlog values (?, ?, -1, 3, ?, ?, 2500, 1000, 1)",
-                1700009000000 + idx,
-                cid,
-                15 + idx,
-                6 + idx,
-            )
-            expected[(uid, card.ord)] = (6 + idx, 400 + idx, fsrs)
-
-        import_pkg(col2, DECKS_DIR / "chinese-ru.apkg")
-        assert col2.note_count() == 441
-
-        assert "карточек — 6" in migrate_progress(col2, dry_run=True)
-        col2.db.execute("update cards set odid = 1 where id = ?", old_cids[0])
-        with pytest.raises(ValueError, match="фильтрованных"):
-            migrate_progress(col2, dry_run=False)
-        col2.db.execute("update cards set odid = 0 where id = ?", old_cids[0])
-
-        done_msg = migrate_progress(col2, dry_run=False)
-        assert "Перенос завершён: карточек — 6" in done_msg
-        assert "Upload to AnkiWeb" in done_msg
-        col2.close()
-        col2.reopen()
-
-        # Старые перенесённые карточки приостановлены (queue == -1), чтобы избежать дублей.
-        for old_cid in old_cids:
-            assert col2.get_card(old_cid).queue == -1
-
-        new_cids = col2.find_cards(
-            f'"note:{NEW_NOTETYPE_NAME}" ("UID:ni-001" OR "UID:zher-004" OR "UID:rad-l01-ge")'
-        )
-        assert len(new_cids) == 6
-        for cid in new_cids:
-            card = col2.get_card(cid)
-            uid = card.note()["UID"]
-            exp_reps, exp_due, exp_fsrs = expected[(uid, card.ord)]
-            assert card.reps == exp_reps
-            assert card.due == exp_due
-            assert col2.db.scalar("select data from cards where id = ?", cid) == exp_fsrs
-            assert col2.db.scalar("select count(*) from revlog where cid = ?", cid) == 1
-
-        with pytest.raises(ValueError, match="уже есть изученные карточки"):
-            migrate_progress(col2, dry_run=False)
-    finally:
-        col2.close()
-
-    # 3. H1 + L7: переставленный порядок шаблонов блокирует миграцию, а allow_missing=True точно сообщает о пропусках.
-    col3 = Collection(str(tmp_path / "col3.anki2"))
-    try:
-        swapped_pkg = tmp_path / "legacy-swapped.apkg"
-        swapped_model = genanki.Model(
-            1729041803,
-            OLD_NOTETYPE_NAME,
-            fields=[{"name": name} for name in ("UID", "Hanzi", "Pinyin", "Russian", "RussianAccepted", "Notes")],
-            templates=[
-                {"name": "Chinese → Russian", "qfmt": "{{Hanzi}}", "afmt": "{{Russian}}"},
-                {"name": "Russian → Chinese", "qfmt": "{{Russian}}", "afmt": "{{Hanzi}}"},
-            ],
-        )
-        swapped_deck = genanki.Deck(1729041804, "Swapped")
-        swapped_deck.add_note(
-            genanki.Note(
-                model=swapped_model,
-                fields=["ni-001", "你", "ni3", "ты", "ты", "Урок 1"],
-                guid=genanki.guid_for("chinese-ru", "ni-001-swapped"),
-            )
-        )
-        genanki.Package([swapped_deck]).write_to_file(str(swapped_pkg))
-        import_pkg(col3, swapped_pkg)
-        import_pkg(col3, DECKS_DIR / "chinese-ru.apkg")
-        with pytest.raises(ValueError, match="Порядок или названия шаблонов"):
-            migrate_progress(col3, dry_run=True)
-    finally:
-        col3.close()
-
-    col4 = Collection(str(tmp_path / "col4.anki2"))
-    try:
-        missing_pkg = tmp_path / "legacy-missing.apkg"
-        missing_model = genanki.Model(
-            1729041805,
-            OLD_NOTETYPE_NAME,
-            fields=[{"name": name} for name in ("UID", "Hanzi", "Pinyin", "Russian", "RussianAccepted", "Notes")],
-            templates=[
-                {"name": "Russian → Chinese", "qfmt": "{{Russian}}", "afmt": "{{Hanzi}}"},
-                {"name": "Chinese → Russian", "qfmt": "{{Hanzi}}", "afmt": "{{Russian}}"},
-            ],
-        )
-        missing_deck = genanki.Deck(1729041806, "Missing")
-        missing_deck.add_note(
-            genanki.Note(
-                model=missing_model,
-                fields=["nonexistent-uid-999", "你", "ni3", "ты", "ты", "Урок 1"],
-                guid=genanki.guid_for("chinese-ru", "nonexistent-uid-999"),
-            )
-        )
-        genanki.Package([missing_deck]).write_to_file(str(missing_pkg))
-        import_pkg(col4, missing_pkg)
-        for cid in col4.find_cards('"UID:nonexistent-uid-999"'):
-            card = col4.get_card(cid)
-            card.type = card.queue = 2
-            card.reps = 3
-            col4.update_card(card)
-        import_pkg(col4, DECKS_DIR / "chinese-ru.apkg")
-        msg = migrate_progress(col4, dry_run=True, allow_missing=True)
-        assert "совпадений в новой колоде — 0" in msg
-        assert "без пары в новой колоде — 2" in msg
-    finally:
-        col4.close()

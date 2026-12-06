@@ -56,27 +56,6 @@ ni3  zhi1dao4  xue2sheng0  ke3'ai4  lv3xing2  zhe4r  zher4
 
 Версия установленной колоды написана мелко внизу оборота любой карточки (`колода v2.0.1`). Чтобы обновить колоду, просто импортируйте свежий `decks/chinese-ru.apkg`: прогресс и расписание сохранятся, обновятся только карточки и оформление. Не переименовывайте подколоды уроков в Anki.
 
-### Перенос прогресса со старой колоды v1.x
-
-В `v2.0.0` курс перешёл на универсальный 11-польный формат (`Context`, `PinyinAccepted`, `WritingTarget`, отдельное поле `Audio`, эрхуа `zhèr`). Если у вас осталась старая колода `v1.x` («Chinese RU Handwriting»), перед переносом **сделайте резервную копию коллекции Anki**:
-
-1. Импортируйте новый `decks/chinese-ru.apkg` рядом со старой колодой.
-2. В Anki Desktop откройте [консоль отладки](https://docs.ankiweb.net/misc.html#debug-console) (`Ctrl+Shift+;`) и проверьте план переноса:
-
-   ```python
-   exec(open("/полный/путь/scripts/migrate_progress.py", encoding="utf-8").read())
-   print(migrate_progress(mw.col, dry_run=True))
-   ```
-
-3. Отдельным запуском выполните перенос:
-
-   ```python
-   print(migrate_progress(mw.col, dry_run=False))
-   mw.reset()
-   ```
-
-4. Проверьте прогресс и статистику, после чего удалите старые колоды `v1.x`. Если используете AnkiWeb, выполните **одностороннюю выгрузку** с Desktop (`Upload to AnkiWeb`), а на остальных устройствах — `Download from AnkiWeb`.
-
 ---
 
 ## Частые вопросы
