@@ -36,6 +36,28 @@ def _find_notetype_id(col, name: str) -> int:
     return int(nt["id"])
 
 
+def _template_names(col, mid: int) -> list[str]:
+    nt = col.models.get(mid)
+    if nt is None:
+        raise ValueError(f"Модель с ID {mid} не найдена")
+    return [str(tmpl.get("name") or "").strip() for tmpl in (nt.get("tmpls") or [])]
+
+
+def _validate_template_alignment(col, old_mid: int, new_mid: int) -> list[str]:
+    old_tmpls = _template_names(col, old_mid)
+    new_tmpls = _template_names(col, new_mid)
+    if len(old_tmpls) != len(new_tmpls) or not old_tmpls:
+        raise ValueError(
+            f"Несовместимое число шаблонов карточек: старый тип {old_tmpls!r}, новый тип {new_tmpls!r}"
+        )
+    if old_tmpls != new_tmpls:
+        raise ValueError(
+            f"Порядок или названия шаблонов не совпадают ({old_tmpls!r} != {new_tmpls!r}); "
+            "перенос остановлен, чтобы не перепутать направления Письмо и Перевод."
+        )
+    return new_tmpls
+
+
 def _uid_field_index(col, mid: int) -> int:
     nt = col.models.get(mid)
     if nt is None:
@@ -113,6 +135,7 @@ def plan_progress_migration(
         raise ValueError("Старый и новый типы записей должны различаться")
     old_mid = _find_notetype_id(col, old_notetype)
     new_mid = _find_notetype_id(col, new_notetype)
+    _validate_template_alignment(col, old_mid, new_mid)
 
     old_cards = _collect_cards_by_key(col, old_mid, old_notetype)
     new_cards = _collect_cards_by_key(col, new_mid, new_notetype)
@@ -186,38 +209,62 @@ def migrate_progress(
     allow_missing: bool = False,
 ) -> str:
     """Перенести расписание (включая FSRS data) и revlog со старой колоды на новую."""
-    mappings, missing_in_new = plan_progress_migration(
-        col,
-        old_notetype=old_notetype,
-        new_notetype=new_notetype,
-    )
-    if missing_in_new and not allow_missing:
-        sample = ", ".join(f"{uid}:{ord_}" for uid, ord_ in missing_in_new[:10])
-        raise ValueError(
-            f"Не найдены соответствующие новые карточки для {len(missing_in_new)} изученных записей ({sample}). "
-            "Проверьте импорт новой колоды или передайте allow_missing=True."
-        )
-
-    total_revlogs = sum(item.revlog_count for item in mappings)
-    if not mappings:
-        return "Перенос не требуется: изученных карточек в старой колоде не найдено."
-
     if dry_run:
+        mappings, missing_in_new = plan_progress_migration(
+            col,
+            old_notetype=old_notetype,
+            new_notetype=new_notetype,
+        )
+        if missing_in_new and not allow_missing:
+            sample = ", ".join(f"{uid}:{ord_}" for uid, ord_ in missing_in_new[:10])
+            raise ValueError(
+                f"Не найдены соответствующие новые карточки для {len(missing_in_new)} изученных записей ({sample}). "
+                "Проверьте импорт новой колоды или передайте allow_missing=True."
+            )
+        old_mid = _find_notetype_id(col, old_notetype)
+        tmpl_names = _template_names(col, old_mid)
+        total_revlogs = sum(item.revlog_count for item in mappings)
+        if not mappings:
+            if missing_in_new:
+                return (
+                    f"План переноса (dry-run): совпадений в новой колоде — 0, "
+                    f"изученных карточек без пары в новой колоде — {len(missing_in_new)}."
+                )
+            return "Перенос не требуется: изученных карточек в старой колоде не найдено."
         return (
             f"План переноса (dry-run): карточек — {len(mappings)}, записей истории revlog — {total_revlogs}, "
-            f"не найдено в новой колоде — {len(missing_in_new)}. "
+            f"не найдено в новой колоде — {len(missing_in_new)}, шаблоны: {' | '.join(tmpl_names)}. "
             "Для выполнения вызовите migrate_progress(mw.col, dry_run=False)."
         )
 
-    old_mid = _find_notetype_id(col, old_notetype)
-    old_cards = _collect_cards_by_key(col, old_mid, old_notetype)
     now = int(time.time())
-
-    # Атомарный перенос через SAVEPOINT (безопасно даже внутри уже открытой транзакции):
-    # сохраняем новые did и ord, переносим состояние расписания (включая FSRS в data),
-    # переназначаем revlog.cid и приостанавливаем старые карточки, чтобы избежать дублей.
+    # Атомарная проверка и перенос внутри одного SAVEPOINT (защита от изменения
+    # целевой карточки между проверкой и записью, а также от уже открытой транзакции).
     col.db.execute("SAVEPOINT hanzi_migrate")
     try:
+        mappings, missing_in_new = plan_progress_migration(
+            col,
+            old_notetype=old_notetype,
+            new_notetype=new_notetype,
+        )
+        if missing_in_new and not allow_missing:
+            sample = ", ".join(f"{uid}:{ord_}" for uid, ord_ in missing_in_new[:10])
+            raise ValueError(
+                f"Не найдены соответствующие новые карточки для {len(missing_in_new)} изученных записей ({sample}). "
+                "Проверьте импорт новой колоды или передайте allow_missing=True."
+            )
+        total_revlogs = sum(item.revlog_count for item in mappings)
+        if not mappings:
+            col.db.execute("RELEASE SAVEPOINT hanzi_migrate")
+            if missing_in_new:
+                return (
+                    f"Перенос не выполнен: совпадений в новой колоде — 0, "
+                    f"пропущено изученных карточек без пары — {len(missing_in_new)}."
+                )
+            return "Перенос не требуется: изученных карточек в старой колоде не найдено."
+
+        old_mid = _find_notetype_id(col, old_notetype)
+        old_cards = _collect_cards_by_key(col, old_mid, old_notetype)
         for item in mappings:
             old_card = old_cards[(item.uid, item.ordinal)]
             col.db.execute(
@@ -254,12 +301,21 @@ def migrate_progress(
         col.db.execute("RELEASE SAVEPOINT hanzi_migrate")
         raise
 
+    schema_warn = ""
     if hasattr(col, "mod_schema"):
-        col.mod_schema(check=False)
+        try:
+            col.mod_schema(check=False)
+        except Exception as exc:  # noqa: BLE001
+            schema_warn = (
+                f" Внимание: не удалось автоматически пометить схему для полной синхронизации ({exc}) — "
+                "принудительно выберите «Принудительная полная синхронизация» в настройках Anki."
+            )
 
+    skipped_note = f", пропущено (нет в новой колоде) — {len(missing_in_new)}" if missing_in_new else ""
     return (
-        f"Перенос завершён: карточек — {len(mappings)}, записей истории revlog — {total_revlogs}. "
+        f"Перенос завершён: карточек — {len(mappings)}, записей истории revlog — {total_revlogs}{skipped_note}. "
         "Проверьте карточки в Anki. Если используете AnkiWeb, выполните полную одностороннюю выгрузку "
         "коллекции (Upload to AnkiWeb) с этого компьютера, а на остальных устройствах выберите Download from AnkiWeb "
         "(обычная синхронизация не перепривязывает уже синхронизированные записи revlog)."
+        + schema_warn
     )

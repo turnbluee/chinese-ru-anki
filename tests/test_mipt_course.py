@@ -278,3 +278,66 @@ def test_anki_import_upgrade_and_progress_migration(tmp_path: Path):
             migrate_progress(col2, dry_run=False)
     finally:
         col2.close()
+
+    # 3. H1 + L7: переставленный порядок шаблонов блокирует миграцию, а allow_missing=True точно сообщает о пропусках.
+    col3 = Collection(str(tmp_path / "col3.anki2"))
+    try:
+        swapped_pkg = tmp_path / "legacy-swapped.apkg"
+        swapped_model = genanki.Model(
+            1729041803,
+            OLD_NOTETYPE_NAME,
+            fields=[{"name": name} for name in ("UID", "Hanzi", "Pinyin", "Russian", "RussianAccepted", "Notes")],
+            templates=[
+                {"name": "Chinese → Russian", "qfmt": "{{Hanzi}}", "afmt": "{{Russian}}"},
+                {"name": "Russian → Chinese", "qfmt": "{{Russian}}", "afmt": "{{Hanzi}}"},
+            ],
+        )
+        swapped_deck = genanki.Deck(1729041804, "Swapped")
+        swapped_deck.add_note(
+            genanki.Note(
+                model=swapped_model,
+                fields=["ni-001", "你", "ni3", "ты", "ты", "Урок 1"],
+                guid=genanki.guid_for("chinese-ru", "ni-001-swapped"),
+            )
+        )
+        genanki.Package([swapped_deck]).write_to_file(str(swapped_pkg))
+        import_pkg(col3, swapped_pkg)
+        import_pkg(col3, DECKS_DIR / "chinese-ru.apkg")
+        with pytest.raises(ValueError, match="Порядок или названия шаблонов"):
+            migrate_progress(col3, dry_run=True)
+    finally:
+        col3.close()
+
+    col4 = Collection(str(tmp_path / "col4.anki2"))
+    try:
+        missing_pkg = tmp_path / "legacy-missing.apkg"
+        missing_model = genanki.Model(
+            1729041805,
+            OLD_NOTETYPE_NAME,
+            fields=[{"name": name} for name in ("UID", "Hanzi", "Pinyin", "Russian", "RussianAccepted", "Notes")],
+            templates=[
+                {"name": "Russian → Chinese", "qfmt": "{{Russian}}", "afmt": "{{Hanzi}}"},
+                {"name": "Chinese → Russian", "qfmt": "{{Hanzi}}", "afmt": "{{Russian}}"},
+            ],
+        )
+        missing_deck = genanki.Deck(1729041806, "Missing")
+        missing_deck.add_note(
+            genanki.Note(
+                model=missing_model,
+                fields=["nonexistent-uid-999", "你", "ni3", "ты", "ты", "Урок 1"],
+                guid=genanki.guid_for("chinese-ru", "nonexistent-uid-999"),
+            )
+        )
+        genanki.Package([missing_deck]).write_to_file(str(missing_pkg))
+        import_pkg(col4, missing_pkg)
+        for cid in col4.find_cards('"UID:nonexistent-uid-999"'):
+            card = col4.get_card(cid)
+            card.type = card.queue = 2
+            card.reps = 3
+            col4.update_card(card)
+        import_pkg(col4, DECKS_DIR / "chinese-ru.apkg")
+        msg = migrate_progress(col4, dry_run=True, allow_missing=True)
+        assert "совпадений в новой колоде — 0" in msg
+        assert "без пары в новой колоде — 2" in msg
+    finally:
+        col4.close()

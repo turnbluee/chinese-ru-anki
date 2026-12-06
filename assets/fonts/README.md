@@ -21,7 +21,7 @@ Adobe Ming: Copyright 1996–2009 Adobe Systems Incorporated. All Rights Reserve
 Обычная сборка читает готовый WOFF2 из репозитория. Для его обновления нужны исходный KaiTi `simkai.ttf`, PDF первого урока и утилита `qpdf`:
 
 ```bash
-python src/prepare_handwriting_font.py /путь/simkai.ttf --textbook '../Учебник-20260921/1 урок.pdf'
+python scripts/prepare_handwriting_font.py /путь/simkai.ttf --textbook '../../materials/Учебник-20260921/1 урок.pdf'
 ```
 
 Все пакеты используют одинаковый шрифт для всех слов и ключей проекта. Медиафайл получает хеш содержимого в имени, чтобы обновление переносилось через AnkiWeb. При появлении нового символа вне компактного шрифта сборка выдаёт ошибку вместо незаметной подстановки.

@@ -129,7 +129,11 @@ def prepare_font(source: Path, textbook: Path, output: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
-    parser.add_argument("--textbook", type=Path, default=ROOT.parent / "Учебник-20260921/1 урок.pdf")
+    parser.add_argument(
+        "--textbook",
+        type=Path,
+        default=ROOT.parent.parent / "materials" / "Учебник-20260921" / "1 урок.pdf",
+    )
     parser.add_argument("--output", type=Path, default=ROOT / "assets/fonts/kaiti.woff2")
     args = parser.parse_args()
     prepare_font(args.source, args.textbook, args.output)
