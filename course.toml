@@ -1,7 +1,7 @@
 schema_version = 1
 course_id = "7b9e6c14-3f2a-4c8d-9b5e-1a4d7c2e8f01"
 name = "Китайский МФТИ A1"
-version = "2.0.0"
+version = "2.0.1"
 deck_root = "Китайский МФТИ A1"
 source = "cards.tsv"
 directions = ["writing", "translation"]
